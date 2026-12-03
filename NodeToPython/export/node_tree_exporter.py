@@ -1540,6 +1540,27 @@ class NodeTreeExporter(metaclass=abc.ABCMeta):
                 data_type = enum_to_py_str(item.type)
                 self._write(f"{items_str}.type = {data_type}")
             
+    @staticmethod
+    def _input_socket_reference(
+        node_var: str,
+        node: bpy.types.Node,
+        socket: bpy.types.NodeSocket,
+        index: int,
+    ) -> str:
+        """Address known reordered inputs by stable identifier."""
+        if (
+            node.bl_idname == "GeometryNodeFieldAtIndex"
+            and socket.identifier in {"Index", "Value"}
+        ):
+            # Blender 4.5 swapped these input positions. Do not change the
+            # index-based addressing of other nodes, especially dynamic ones.
+            identifier = str_to_py_str(socket.identifier)
+            return (
+                f"next(socket for socket in {node_var}.inputs "
+                f"if socket.identifier == {identifier})"
+            )
+        return f"{node_var}.inputs[{index}]"
+
     def _hide_hidden_sockets(self, node: bpy.types.Node) -> None:
         """
         Hide hidden sockets
@@ -1551,7 +1572,8 @@ class NodeTreeExporter(metaclass=abc.ABCMeta):
 
         for i, socket in enumerate(node.inputs):
             if socket.hide is True:
-                self._write(f"{node_var}.inputs[{i}].hide = True")
+                socket_var = self._input_socket_reference(node_var, node, socket, i)
+                self._write(f"{socket_var}.hide = True")
         for i, socket in enumerate(node.outputs):
             if socket.hide is True:
                 self._write(f"{node_var}.outputs[{i}].hide = True")
@@ -1581,7 +1603,7 @@ class NodeTreeExporter(metaclass=abc.ABCMeta):
                     continue
                     
                 # TODO: this could be cleaner
-                socket_var = f"{node_var}.inputs[{i}]"
+                socket_var = self._input_socket_reference(node_var, node, input, i)
 
                 default_val = getattr(input, "default_value")
                 # colors
@@ -1866,8 +1888,12 @@ class NodeTreeExporter(metaclass=abc.ABCMeta):
                 self._operator._inner_indent_level + 1
             )
             self._write(
-                f"{self._get_node_var(node_tree, link.to_node)}"
-                f".inputs[{output_idx}]",
+                self._input_socket_reference(
+                    self._get_node_var(node_tree, link.to_node),
+                    link.to_node,
+                    output_socket,
+                    output_idx,
+                ),
                 self._operator._inner_indent_level + 1
             )
             self._write(")")
